@@ -35,7 +35,6 @@ export default function CombatSimulationCard({ character, audit, stats, showcase
   const [superBreakProcsInput, setSuperBreakProcsInput] = useState("");
   const superBreakProcs = Math.max(0, Math.floor(Number(superBreakProcsInput) || 0));
   const usesHealingTallyInput = charId === "1409";
-  const usesSuperBreakInput = charId === "1310";
   const currentSquad = squads[selectedSquadIdx] || squads[0] || null;
   const teamData = TEAM_DATA_BY_CHARACTER[charId] || null;
   const noTeamDescription = isRu
@@ -54,6 +53,8 @@ export default function CombatSimulationCard({ character, audit, stats, showcase
   const activeTeammates = useMemo(() => {
     return includeTeamBuffs ? matchedTeammates : [];
   }, [includeTeamBuffs, matchedTeammates]);
+  const usesSuperBreakInput = charId === "1310"
+    || activeTeammates.some((tm) => Number(tm.dynamicBuffs?.superBreakFactor) > 0);
 
   const rotationSim = useMemo(() => {
     return runFullTeamRotationSimulation(character, stats || {}, currentSquad, activeTeammates, lang, {

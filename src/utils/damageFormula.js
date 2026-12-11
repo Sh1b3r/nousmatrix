@@ -46,8 +46,23 @@ export function calculateToughnessMultiplier(enemyBroken = false) {
 // ---------------------------------------------------------------------------
 
 export const BREAK_BASE_DAMAGE_BY_LEVEL = {
-  80: 3767.5533,
-  70: 2659.6406
+  60: 1640.3068,
+  61: 1752.3215,
+  62: 1861.9011,
+  63: 1969.1242,
+  64: 2074.0659,
+  65: 2176.7983,
+  66: 2277.3904,
+  67: 2375.9085,
+  68: 2472.4160,
+  69: 2566.9739,
+  70: 2659.6406,
+  71: 2780.3044,
+  72: 2898.6022,
+  73: 3014.6029,
+  74: 3128.3729,
+  75: 3239.9758,
+  80: 3767.5533
 };
 
 export const BREAK_INSTANT_ELEMENT_MULTIPLIERS = {
@@ -76,10 +91,20 @@ export const BREAK_DOT_CONFIG = {
 };
 
 export function calculateBreakBaseDamage(attackerLevel = 80) {
-  const level = Math.floor(Number(attackerLevel) || 80);
+  const level = Math.max(1, Math.min(80, Math.floor(Number(attackerLevel) || 80)));
   const table = BREAK_BASE_DAMAGE_BY_LEVEL;
   if (table[level] != null) return table[level];
-  // Characters cannot exceed level 80; treat unknown levels as level 80.
+  // Interpolate smoothly between known breakpoints (e.g., 76-79); scale down below 60.
+  const keys = Object.keys(table).map(Number).sort((a, b) => a - b);
+  if (level < keys[0]) return table[keys[0]] * (level / keys[0]);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const lo = keys[i];
+    const hi = keys[i + 1];
+    if (level > lo && level < hi) {
+      const t = (level - lo) / (hi - lo);
+      return table[lo] + (table[hi] - table[lo]) * t;
+    }
+  }
   return table[80];
 }
 
@@ -102,6 +127,11 @@ export function calculateBreakInstantDamage({
     * toughnessMultiplier * elementMultiplier * beMultiplier
     * defenseMultiplier * resistanceMultiplier * vulnerabilityMultiplier * mitigationMultiplier;
   return Math.max(0, Math.round(unrounded));
+}
+
+export function calculateCritHitMultiplier(critDamagePercent, critDamageTakenPercent = 0) {
+  const critDamage = Math.max(0, (Number(critDamagePercent) || 0) + (Number(critDamageTakenPercent) || 0));
+  return 1 + critDamage / 100;
 }
 
 export function calculateExpectedCritMultiplier(critRatePercent, critDamagePercent, critDamageTakenPercent = 0) {

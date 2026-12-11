@@ -1,5 +1,5 @@
-import approvedTeams from "../data/approvedTeams.json";
-import teamStatistics from "../data/teamStatistics.json";
+import approvedTeams from "../data/approvedTeams.json" with { type: "json" };
+import teamStatistics from "../data/teamStatistics.json" with { type: "json" };
 
 const excludedTeammates = approvedTeams.excludedByCharacter || {};
 const characterNamesById = {
@@ -36,7 +36,7 @@ export const SUPPORT_DEFAULT_STATS = {
   "1217": { atk: 2900, def: 1400, hp: 13000, cr: 5, cd: 100, be: 0 },
   "1101": { atk: 2400, def: 1400, hp: 12000, cr: 5, cd: 160, be: 0 },
   "1202": { atk: 2600, def: 1200, hp: 12000, cr: 5, cd: 100, be: 0 },
-  "1110": { atk: 2000, def: 1200, hp: 12000, cr: 5, cd: 100, be: 100 },
+  "1106": { atk: 2000, def: 1200, hp: 12000, cr: 5, cd: 100, be: 0, ehr: 67 },
   "1006": { atk: 2800, def: 1200, hp: 12000, cr: 10, cd: 100, be: 100, ehr: 96 },
   "1506": { atk: 3400, def: 1400, hp: 12000, cr: 100, cd: 180, be: 0 },
   "1218": { atk: 2500, def: 1200, hp: 12000, cr: 5, cd: 100, be: 0, ehr: 120 },
@@ -165,20 +165,21 @@ export function computeSupportBuffs(rec, stats = {}) {
 
   if (id === "1313" || tag.includes("воскресенье") || tag.includes("sunday")) {
     const cd = num(stats.cd) || 170;
-    const cdGrant = parseFloat((30 + cd * 0.20).toFixed(1));
+    const cdGrant = parseFloat((12 + cd * 0.30).toFixed(1));
     buffs.cdGrant = Math.max(num(buffs.cdGrant), cdGrant);
-    buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 60);
+    buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 30);
     buffs.crGrant = Math.max(num(buffs.crGrant), 20);
-    descRu = `100% Продвижение, +${cdGrant}% КУ (от ${cd.toFixed(0)}% КУ), +60% Урон, +20% КШ`;
-    descEn = `100% Target Advance, +${cdGrant}% Crit DMG, +60% DMG, +20% CRIT Rate`;
+    descRu = `100% Продвижение, +${cdGrant}% КУ (12% + 30% от ${cd.toFixed(0)}% КУ), +30% Урон (+50% саммонам), +20% КШ`;
+    descEn = `100% Target Advance, +${cdGrant}% Crit DMG (12% + 30% of ${cd.toFixed(0)}% CD), +30% DMG (+50% summons), +20% CRIT Rate`;
   } else if (id === "1309" || id === "1512" || tag.includes("зарянка") || tag.includes("robin")) {
     const atk = num(stats.atk) || 4000;
     const atkGrant = Math.round(atk * 0.228 + 200);
     buffs.atkGrant = Math.max(num(buffs.atkGrant), atkGrant);
     buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 50);
+    buffs.cdGrant = Math.max(num(buffs.cdGrant), 20);
     buffs.fuaCd = Math.max(num(buffs.fuaCd), 25);
-    descRu = `100% Продвижение отряда, +${atkGrant} ATK, +50% Урон, +25% КУ бонус-атак`;
-    descEn = `100% Team Advance, +${atkGrant} ATK, +50% DMG, +25% FUA Crit DMG`;
+    descRu = `100% Продвижение отряда, +${atkGrant} ATK, +50% Урон, +20% КУ (+25% КУ бонус-атак)`;
+    descEn = `100% Team Advance, +${atkGrant} ATK, +50% DMG, +20% Crit DMG (+25% FUA Crit DMG)`;
   } else if (id === "1306" || id === "1501" || tag.includes("искорка") || tag.includes("sparkle") || tag.includes("спаркси")) {
     const cd = num(stats.cd) || 160;
     const cdGrant = parseFloat((45 + cd * 0.24).toFixed(1));
@@ -188,26 +189,29 @@ export function computeSupportBuffs(rec, stats = {}) {
     descRu = `+50% Продвижение, +${cdGrant}% КУ, +48% Урон, +15% ATK`;
     descEn = `+50% Advance, +${cdGrant}% Crit DMG, +48% DMG, +15% ATK`;
   } else if (id === "1303" || tag.includes("жуань") || tag.includes("ruan")) {
-    buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 68);
+    const rmBe = num(stats.be) || 180;
+    const a6Dmg = Math.min(36, Math.max(0, Math.floor((rmBe - 120) / 10) * 6));
+    const rmDmgBoost = 32 + a6Dmg;
+    buffs.dmgBoost = Math.max(num(buffs.dmgBoost), rmDmgBoost);
     buffs.resPen = Math.max(num(buffs.resPen), 25);
     buffs.breakEff = Math.max(num(buffs.breakEff), 50);
     buffs.beBoost = Math.max(num(buffs.beBoost), 20);
-    descRu = `+68% Урон, +25% All-Type RES PEN, +10% SPD, +50% Эффективность пробития`;
-    descEn = `+68% DMG, +25% All-Type RES PEN, +10% SPD, +50% Break Efficiency`;
-  } else if (id === "1110" || tag.includes("пела") || tag.includes("pela")) {
-    buffs.defShred = Math.max(num(buffs.defShred), 56);
-    descRu = `-56% Защита врагов (сверхспособность 40% + конус «Решимость» 16%)`;
-    descEn = `-56% Enemy DEF Shred (Ultimate 40% + Resolution 16%)`;
+    descRu = `+${rmDmgBoost}% Урон (от ${rmBe.toFixed(0)}% ЭП), +25% All-Type RES PEN, +20% ЭП, +50% Эффективность пробития`;
+    descEn = `+${rmDmgBoost}% DMG (from ${rmBe.toFixed(0)}% BE), +25% All-Type RES PEN, +20% BE, +50% Break Efficiency`;
+  } else if (id === "1106" || tag.includes("пела") || tag.includes("pela")) {
+    buffs.defShred = Math.max(num(buffs.defShred), 40);
+    descRu = `-40% Защита врагов (сверхспособность ур. 10, E0)`;
+    descEn = `-40% Enemy DEF Shred (Ultimate Lv.10, E0)`;
   } else if (id === "1006" || id === "1506" || tag.includes("волк") || tag.includes("wolf")) {
     buffs.defShred = Math.max(num(buffs.defShred), 53);
     buffs.resPen = Math.max(num(buffs.resPen), 13);
-    descRu = `-53% Защита (ульт 45% + дебафф 8%), +13% All-Type RES Shred`;
+    descRu = `-53% Защита (ульт 45% + баг 8%), +13% All-Type RES Shred`;
     descEn = `-53% DEF Shred (Ult 45% + Bug 8%), +13% All-Type RES Shred`;
   } else if (id === "1218" || tag.includes("цзяоцю") || tag.includes("jiaoqiu")) {
     buffs.allVuln = Math.max(num(buffs.allVuln), 35);
-    buffs.vuln = Math.max(num(buffs.vuln), 15);
-    descRu = `+35% Общая уязвимость (Ashen Roast), +15% Уязвимость сверхспособностей`;
-    descEn = `+35% All-Type Vulnerability (Ashen Roast), +15% Ultimate Vulnerability`;
+    buffs.ultVuln = Math.max(num(buffs.ultVuln), 15);
+    descRu = `+35% Общая уязвимость (5 стаков), +15% Уязвимость к сверхспособностям`;
+    descEn = `+35% All-Type Vulnerability (5 stacks), +15% Ultimate DMG Vulnerability`;
   } else if (id === "1202" || tag.includes("тиньюнь") || tag.includes("tingyun")) {
     buffs.atkPercent = Math.max(num(buffs.atkPercent), 50);
     buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 50);
@@ -215,47 +219,46 @@ export function computeSupportBuffs(rec, stats = {}) {
     descEn = `+50% ATK (Skill), +50% DMG (Ult), +50 Energy Grant`;
   } else if (id === "1101" || tag.includes("броня") || tag.includes("bronya")) {
     const cd = num(stats.cd) || 160;
-    const cdGrant = parseFloat((16 + cd * 0.16).toFixed(1));
+    const cdGrant = parseFloat((20 + cd * 0.16).toFixed(1));
     buffs.dmgBoost = Math.max(num(buffs.dmgBoost), 66);
     buffs.cdGrant = Math.max(num(buffs.cdGrant), cdGrant);
     buffs.atkPercent = Math.max(num(buffs.atkPercent), 55);
-    descRu = `100% Продвижение, +66% Урон, +${cdGrant}% КУ, +55% ATK`;
-    descEn = `100% Advance, +66% DMG, +${cdGrant}% Crit DMG, +55% ATK`;
+    descRu = `100% Продвижение, +66% Урон, +${cdGrant}% КУ (20% + 16% от ${cd.toFixed(0)}% КУ), +55% ATK`;
+    descEn = `100% Advance, +66% DMG, +${cdGrant}% Crit DMG (20% + 16% of ${cd.toFixed(0)}% CD), +55% ATK`;
   } else if (id === "1304" || tag.includes("авантюрин") || tag.includes("aventurine")) {
     buffs.critVuln = Math.max(num(buffs.critVuln), 15);
     descRu = `+15% Крит-уязвимость врагов (ульт), +50% Сопротивление эффектам отряда`;
     descEn = `+15% Crit DMG Vulnerability (Ult), +50% Team Effect RES`;
   } else if (id === "1208" || tag.includes("фу сюань") || tag.includes("fu xuan")) {
     buffs.crGrant = Math.max(num(buffs.crGrant), 12);
-    buffs.cdGrant = Math.max(num(buffs.cdGrant), 30);
-    descRu = `+12% КШ, +30% КУ отряду, распределение урона матрицы`;
-    descEn = `+12% CRIT Rate, +30% Crit DMG, Matrix DMG Mitigation`;
+    descRu = `+12% КШ отряду (E0), распределение урона матрицы`;
+    descEn = `+12% CRIT Rate to team (E0), Matrix DMG Mitigation`;
   } else if (id === "1217" || tag.includes("хохо") || tag.includes("huohuo")) {
     buffs.atkPercent = Math.max(num(buffs.atkPercent), 40);
     descRu = `+40% ATK, +20% энергии отряду, непрерывное рассеивание дебаффов`;
     descEn = `+40% ATK, +20% Team Energy, Continuous Cleanse`;
   } else if (id === "8005" || id === "8006" || tag.includes("первопроходец (гармония)") || tag.includes("trailblazer (harmony)")) {
-    buffs.breakEff = Math.max(num(buffs.breakEff), 30);
-    buffs.beBoost = Math.max(num(buffs.beBoost), 30);
-    buffs.superBreakFactor = Math.max(num(buffs.superBreakFactor), 1.6);
-    descRu = `Суперпробитие отряда (160%), +30% Эффективность пробития, передача ЭП`;
-    descEn = `Team Super Break (160%), +30% Break Efficiency, BE Share`;
+    const hmcBe = num(stats.be) || 220;
+    const beShare = Math.round(30 + hmcBe * 0.15);
+    buffs.beBoost = Math.max(num(buffs.beBoost), beShare);
+    buffs.superBreakFactor = Math.max(num(buffs.superBreakFactor), 1.4);
+    descRu = `Суперпробитие отряда (120–160%), +${beShare}% ЭП (ульт 30% + E4 15% от ${hmcBe.toFixed(0)}% ЭП)`;
+    descEn = `Team Super Break (120–160%), +${beShare}% BE (Ult 30% + E4 15% of ${hmcBe.toFixed(0)}% BE)`;
   } else if (id === "1225" || tag.includes("фуга") || tag.includes("fugue")) {
-    buffs.defShred = Math.max(num(buffs.defShred), 40);
-    buffs.breakEff = Math.max(num(buffs.breakEff), 30);
+    buffs.defShred = Math.max(num(buffs.defShred), 18);
+    buffs.beBoost = Math.max(num(buffs.beBoost), 30);
     buffs.superBreakFactor = Math.max(num(buffs.superBreakFactor), 1.0);
-    descRu = `-40% DEF Shred, +30% Эффективность пробития, активация Суперпробития`;
-    descEn = `-40% DEF Shred, +30% Break Efficiency, Super Break Activation`;
+    descRu = `-18% DEF Shred (E0), +30% ЭП цели, активация Суперпробития (100%)`;
+    descEn = `-18% DEF Shred (E0), +30% Target BE, Super Break Activation (100%)`;
   } else if (id === "1403" || tag.includes("трибби") || tag.includes("tribbie")) {
-    buffs.resPen = Math.max(num(buffs.resPen), 30);
-    buffs.allVuln = Math.max(num(buffs.allVuln), 24);
-    descRu = `+30% All-Type RES PEN, +24% Общая уязвимость врагов`;
-    descEn = `+30% All-Type RES PEN, +24% All-Type Vulnerability`;
+    buffs.resPen = Math.max(num(buffs.resPen), 24);
+    buffs.allVuln = Math.max(num(buffs.allVuln), 30);
+    descRu = `+24% All-Type RES PEN (навык), +30% Общая уязвимость врагов (ульт)`;
+    descEn = `+24% All-Type RES PEN (Skill), +30% All-Type Vulnerability (Ult)`;
   } else if (id === "1222" || tag.includes("линша") || tag.includes("lingsha")) {
     buffs.breakVuln = Math.max(num(buffs.breakVuln), 25);
-    buffs.breakEff = Math.max(num(buffs.breakEff), 50);
-    descRu = `+25% Уязвимость к пробитию, +50% Эффективность пробития`;
-    descEn = `+25% Break DMG Vulnerability, +50% Break Efficiency`;
+    descRu = `+25% Уязвимость к пробитию (E0 ульт), массовое очищение`;
+    descEn = `+25% Break DMG Vulnerability (E0 Ult), AoE Cleanse`;
   } else if (id === "1508" || tag.includes("рин") || tag.includes("rin")) {
     buffs.crGrant = Math.max(num(buffs.crGrant), 24);
     buffs.cdGrant = Math.max(num(buffs.cdGrant), 45);
@@ -270,23 +273,21 @@ export function computeSupportBuffs(rec, stats = {}) {
     descRu = `+30% ATK, +35% Урон, +15% RES PEN`;
     descEn = `+30% ATK, +35% DMG, +15% RES PEN`;
   } else if (id === "1301" || tag.includes("галлахер") || tag.includes("gallagher")) {
-    buffs.breakVuln = Math.max(num(buffs.breakVuln), 13.2);
-    descRu = `+13.2% Уязвимость к пробитию (дебафф Бессилие)`;
-    descEn = `+13.2% Break DMG Vulnerability (Besotted)`;
+    buffs.breakVuln = Math.max(num(buffs.breakVuln), 12);
+    descRu = `+12% Уязвимость к пробитию (дебафф Бессилие ур. 10)`;
+    descEn = `+12% Break DMG Vulnerability (Besotted Lv.10)`;
   } else if (id === "1312" || tag.includes("модзи") || tag.includes("moze")) {
-    buffs.critVuln = Math.max(num(buffs.critVuln), 25);
-    buffs.vuln = Math.max(num(buffs.vuln), 15);
-    descRu = `+25% Крит-уязвимость FUA, +15% Дополнительный урон союзников`;
-    descEn = `+25% FUA Crit Vuln, +15% Additional DMG`;
+    buffs.fuaVuln = Math.max(num(buffs.fuaVuln), 25);
+    descRu = `+25% Уязвимость к бонус-атакам (след A6, E0)`;
+    descEn = `+25% Follow-Up DMG Vulnerability (A6 trace, E0)`;
   } else if (id === "1004" || tag.includes("вельт") || tag.includes("welt")) {
     buffs.vuln = Math.max(num(buffs.vuln), 12);
     descRu = `+12% Уязвимость врагов (заключение и дебаффы)`;
     descEn = `+12% Vulnerability (Imprisonment & Slow)`;
   } else if (id === "1307" || tag.includes("лебедь") || tag.includes("swan")) {
     buffs.defShred = Math.max(num(buffs.defShred), 20.8);
-    buffs.vuln = Math.max(num(buffs.vuln), 25);
-    descRu = `-20.8% DEF Shred, +25% Уязвимость в ход противника`;
-    descEn = `-20.8% DEF Shred, +25% Vulnerability on Enemy Turn`;
+    descRu = `-20.8% DEF Shred (навык ур. 10); +25% уязвимость ульты действует только в ход врага (DoT)`;
+    descEn = `-20.8% DEF Shred (Skill Lv.10); +25% Ult vulnerability applies during enemy turn (DoT)`;
   }
 
   return { buffs, descRu, descEn };

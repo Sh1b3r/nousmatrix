@@ -1,6 +1,6 @@
 const DYNAMIC_BUFF_KEYS = new Set([
   "atkGrant", "atkPercent", "cdGrant", "crGrant", "dmgBoost", "resPen", "defShred",
-  "allVuln", "vuln", "critVuln", "breakVuln", "beBoost", "breakEff",
+  "allVuln", "vuln", "ultVuln", "fuaVuln", "critVuln", "breakVuln", "beBoost", "breakEff",
   "superBreakFactor", "fuaCd"
 ]);
 

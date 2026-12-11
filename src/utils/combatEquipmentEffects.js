@@ -35,6 +35,65 @@ const HIMEKO_CONE_EFFECTS = {
   }
 };
 
+// Verified battle-only S1-S5 effects for top DPS Light Cones.
+// Static stat bonuses (CR, CD, HP%, ATK%, BE%, SPD%) are already included in
+// Mihomo profile attributes/additions and MUST NOT be added here.
+const GENERAL_CONE_EFFECTS = {
+  "23040": { // Make Farewells More Beautiful (Castorice Sig)
+    name: "Make Farewells More Beautiful",
+    defIgnore: [30, 35, 40, 45, 50]
+  },
+  "23039": { // Flame of Blood, Blaze My Path (Mydei Sig — >500 HP drained doubles bonus)
+    name: "Flame of Blood, Blaze My Path",
+    skillDamage: [60, 70, 80, 90, 100],
+    ultimateDamage: [60, 70, 80, 90, 100]
+  },
+  "23037": { // Into the Unreachable Veil (The Herta Sig)
+    name: "Into the Unreachable Veil",
+    skillDamage: [60, 70, 80, 90, 100],
+    ultimateDamage: [60, 70, 80, 90, 100]
+  },
+  "23041": { // Life Should Be Cast to Flames (Anaxa Sig)
+    name: "Life Should Be Cast to Flames",
+    allDamage: [60, 70, 80, 90, 100],
+    defShred: [12, 15, 18, 21, 24]
+  },
+  "23042": { // Long May Rainbows Adorn the Sky (Hyacine Sig)
+    name: "Long May Rainbows Adorn the Sky",
+    vulnerability: [18, 21, 24, 27, 30]
+  },
+  "23025": { // Whereabouts Should Dreams Rest (Firefly Sig)
+    name: "Whereabouts Should Dreams Rest",
+    breakVulnerability: [24, 28, 32, 36, 40]
+  },
+  "23031": { // I Venture Forth to Hunt (Feixiao Sig — 2 stacks Luminflux)
+    name: "I Venture Forth to Hunt",
+    ultimateDefIgnore: [54, 60, 66, 72, 78]
+  },
+  "23014": { // I Shall Be My Own Sword (Jingliu Sig — 3 stacks Eclipse)
+    name: "I Shall Be My Own Sword",
+    allDamage: [42, 49.5, 57, 64.5, 72],
+    defIgnore: [12, 14, 16, 18, 20]
+  },
+  "23009": { // The Unreachable Side (Blade Sig)
+    name: "The Unreachable Side",
+    allDamage: [24, 28, 32, 36, 40]
+  },
+  "23015": { // Brighter Than the Sun (DHIL Sig — 2 stacks Dragon's Call)
+    name: "Brighter Than the Sun",
+    attackPercent: [36, 42, 48, 54, 60]
+  },
+  "23001": { // In the Night (Seele Sig — scales with SPD > 100, max 6 stacks)
+    name: "In the Night",
+    basicAndSkillPer10Spd: [6, 7, 8, 9, 10],
+    ultCdPer10Spd: [12, 14, 16, 18, 20]
+  },
+  "24000": { // On the Fall of an Aeon (Herta Shop Destruction — 4 stacks)
+    name: "On the Fall of an Aeon",
+    attackPercent: [32, 40, 48, 56, 64]
+  }
+};
+
 function superimpositionIndex(lightCone) {
   const rank = Number(lightCone?.rank);
   return Math.max(0, Math.min(4, (Number.isFinite(rank) && rank > 0 ? rank : 1) - 1));
@@ -140,8 +199,10 @@ export function resolveCombatEquipmentEffects(character, matchedTeammates = [], 
       attackPercent: 0,
       allDamage: 0,
       allDamageByTarget: {},
+      basicDamage: 0,
       skillDamage: 0,
       ultimateDamage: 0,
+      ultimateCritDamage: 0,
       followUpDamage: 0,
       followUpDamageAtLowHp: 0,
       damageAfterBreak: 0,
@@ -150,6 +211,10 @@ export function resolveCombatEquipmentEffects(character, matchedTeammates = [], 
       critRateByTarget: {},
       critDamage: 0,
       critDamageByTarget: {},
+      defIgnore: 0,
+      ultimateDefIgnore: 0,
+      defShred: 0,
+      breakVulnerability: 0,
       vulnerability: 0,
       vulnerabilityByTarget: {}
     },
@@ -377,9 +442,35 @@ export function resolveCombatEquipmentEffects(character, matchedTeammates = [], 
       result.applied.push(`The Birth of the Self S${sIndex + 1}: follow-up attack bonus`);
     }
   } else {
-    result.notModeled.push(`Character-specific damage passives for ${characterId} have no exact action script`);
+    const generalCone = GENERAL_CONE_EFFECTS[coneId];
+    if (generalCone) {
+      if (generalCone.attackPercent) result.lightConeDamage.attackPercent += generalCone.attackPercent[sIndex];
+      if (generalCone.allDamage) result.lightConeDamage.allDamage += generalCone.allDamage[sIndex];
+      if (generalCone.skillDamage) result.lightConeDamage.skillDamage += generalCone.skillDamage[sIndex];
+      if (generalCone.ultimateDamage) result.lightConeDamage.ultimateDamage += generalCone.ultimateDamage[sIndex];
+      if (generalCone.defIgnore) result.lightConeDamage.defIgnore += generalCone.defIgnore[sIndex];
+      if (generalCone.ultimateDefIgnore) result.lightConeDamage.ultimateDefIgnore += generalCone.ultimateDefIgnore[sIndex];
+      if (generalCone.defShred) result.lightConeDamage.defShred += generalCone.defShred[sIndex];
+      if (generalCone.breakVulnerability) result.lightConeDamage.breakVulnerability += generalCone.breakVulnerability[sIndex];
+      if (generalCone.vulnerability) result.lightConeDamage.vulnerability += generalCone.vulnerability[sIndex];
+      if (generalCone.basicAndSkillPer10Spd) {
+        const baseSpd = (character?.attributes || []).find((a) => a.field === "spd")?.value || 0;
+        const addSpd = (character?.additions || []).find((a) => a.field === "spd")?.value || 0;
+        const totalSpd = Number(options.characterSpd) || (baseSpd + addSpd) || 100;
+        const stacks = Math.min(6, Math.max(0, Math.floor((totalSpd - 100) / 10)));
+        if (stacks > 0) {
+          result.lightConeDamage.basicDamage += generalCone.basicAndSkillPer10Spd[sIndex] * stacks;
+          result.lightConeDamage.skillDamage += generalCone.basicAndSkillPer10Spd[sIndex] * stacks;
+          result.lightConeDamage.ultimateCritDamage += generalCone.ultCdPer10Spd[sIndex] * stacks;
+        }
+      }
+      result.applied.push(`${generalCone.name} S${sIndex + 1}: battle-only passive applied`);
+    } else if (!coneId) {
+      result.notModeled.push("No Light Cone equipped");
+    } else {
+      result.notModeled.push(`Conditional Light Cone effect for ${coneId} has no action rule`);
+    }
     if (eidolon > 0) result.notModeled.push(`E${eidolon} mechanics for character ${characterId} are not connected to this damage model`);
-    if (coneId) result.notModeled.push(`Conditional Light Cone effect for ${coneId} has no action rule`);
   }
 
   result.coverageStatus = result.notModeled.length > 0 ? "partial" : "modeled";

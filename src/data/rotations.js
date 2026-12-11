@@ -1017,8 +1017,8 @@ export const ROTATIONS = {
         note: "Basic 100% ATK (en 20); Skill 200%/80% adj (en 30); Ult 230%, 120 energy cost (+5); Talent: When an enemy is inflicted with Weakness Break, Himeko gains 1 point of Charge (max 3 points).\nIf Himeko is fully Charged when an ally performs an attack, Himeko immediately performs 1 follow-up attac."
       }
     ],
-    noteRu: "Стандартный цикл: 2× навык + 2× базовая + ульт + 1× бонус-атака Таланта («Победный кураж» при пробитии). Множители, энергия способностей и стоимость ульты (120) — из официального кита (Nous Matrix Model). Число повторов за цикл — каноническое допущение (энергия: 30×2 + 20×2 + 5 + 10 = 115 + след A2/A6 ✓). SP: 0 за цикл.",
-    noteEn: "Standard cycle: 2x Skill + 2x Basic + Ultimate + 1x Talent FUA ('Victory Rush' on break). Multipliers, ability energy, and ult cost (120) come from the official kit (Nous Matrix Model). Per-cycle repeat counts follow canonical benchmark assumptions (energy: 30x2 + 20x2 + 5 + 10 = 115 + trace A2/A6 ✓). SP: 0 per cycle.",
+    noteRu: "Стандартный цикл: 2× навык + 3× базовая + ульт + 1× бонус-атака Таланта («Победный кураж» при пробитии). Множители, энергия способностей и стоимость ульты (120) — из официального кита (Nous Matrix Model). Число повторов за цикл — каноническое допущение (энергия: 30×2 + 20×3 + 10 = 130 ≥ 120 ✓). SP: +1 за цикл.",
+    noteEn: "Standard cycle: 2x Skill + 3x Basic + Ultimate + 1x Talent FUA ('Victory Rush' on break). Multipliers, ability energy, and ult cost (120) come from the official kit (Nous Matrix Model). Per-cycle repeat counts follow canonical benchmark assumptions (energy: 30x2 + 20x3 + 10 = 130 >= 120 ✓). SP: +1 per cycle.",
     energy: { ultCost: 120 },
     instances: [
       {
@@ -1039,13 +1039,13 @@ export const ROTATIONS = {
         key: "basic",
         phaseRu: "ОСНОВНОЙ ЦИКЛ — БАЗОВАЯ АТАКА",
         phaseEn: "MAIN LOOP — BASIC ATK",
-        actionRu: "2× базовая «Sawblade Tuning»: 100% ATK",
-        actionEn: "2x Basic 'Sawblade Tuning': 100% ATK",
+        actionRu: "3× базовая «Sawblade Tuning»: 100% ATK",
+        actionEn: "3x Basic 'Sawblade Tuning': 100% ATK",
         descRu: "Официальный множитель кита (Nous Matrix Model).",
         descEn: "Official kit multiplier (Nous Matrix Model).",
         mv: 1,
         targets: 1,
-        count: 2,
+        count: 3,
         energyGain: 20
       },
       {

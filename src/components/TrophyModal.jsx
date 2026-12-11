@@ -107,6 +107,7 @@ export default function TrophyModal({
   const [isCopying, setIsCopying] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const cardRef = useRef(null);
 
   useEffect(() => {
@@ -285,6 +286,23 @@ export default function TrophyModal({
     }
   };
 
+  const handleCopyBuildLink = async () => {
+    try {
+      const origin = typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://relic-auditor.vercel.app";
+      const params = new URLSearchParams();
+      if (uid) params.set("uid", String(uid));
+      if (character?.id) params.set("char", String(character.id));
+      const url = `${origin}/?${params.toString()}`;
+      await navigator.clipboard.writeText(url);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2200);
+    } catch (err) {
+      console.warn("Failed to copy build link:", err);
+    }
+  };
+
   const handleDownloadImage = async () => {
     try {
       setIsDownloading(true);
@@ -357,6 +375,14 @@ export default function TrophyModal({
                       : isCopying ? (isRu ? "ГЕНЕРАЦИЯ..." : "RENDERING...")
                         : (isRu ? "СКОПИРОВАТЬ" : "COPY")}
                   </span>
+                </button>
+                <button
+                  className="btn-outline trophy-action-btn"
+                  onClick={handleCopyBuildLink}
+                  title={isRu ? "Скопировать прямую ссылку на этот билд" : "Copy direct link to this build"}
+                >
+                  {linkCopied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+                  <span>{linkCopied ? (isRu ? "ССЫЛКА СКОПИРОВАНА" : "LINK COPIED") : (isRu ? "ССЫЛКА" : "SHARE LINK")}</span>
                 </button>
                 <button
                   className="btn-outline trophy-action-btn download-btn"
@@ -913,7 +939,7 @@ export default function TrophyModal({
             <div className="showcase-footer">
               <span className="footer-brand">
                 <img src="/media/NousMatrix-logo.png" alt="" className="footer-logo" />
-                <span>{isRu ? "NOUSMATRIX // COMBAT READINESS AUDIT" : "NOUSMATRIX // COMBAT READINESS AUDIT"}</span>
+                <span>NOUSMATRIX // relic-auditor.vercel.app</span>
               </span>
               <span className="footer-meta">
                 {isRu ? "ВЕРИФИЦИРОВАННЫЙ АУДИТ • UID: " : "VERIFIED AUDIT • UID: "}{uid} • {(new Date()).toLocaleDateString(isRu ? "ru-RU" : "en-GB")}

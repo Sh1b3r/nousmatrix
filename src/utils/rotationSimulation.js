@@ -8,6 +8,7 @@ import {
   BREAK_INSTANT_ELEMENT_MULTIPLIERS,
   calculateBreakBaseDamage,
   calculateBreakInstantDamage,
+  calculateCritHitMultiplier,
   calculateDefenseMultiplier,
   calculateExpectedCritMultiplier,
   calculateResistanceMultiplier,
@@ -111,7 +112,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
   let teamBreakEff = 0;
   let teamFuaCd = 0;
   let hasSuperBreak = false;
-  let superBreakFactor = 1;
+  let superBreakFactor = 0;
   let buffTimingStatus = "assumed-full-uptime";
   if (!usesExplicitTimeline) matchedTeammates.forEach((tm) => {
     const b = tm.dynamicBuffs || {};
@@ -131,7 +132,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
     if (b.fuaCd) teamFuaCd += b.fuaCd;
     if (b.superBreakFactor) {
       hasSuperBreak = true;
-      superBreakFactor = b.superBreakFactor;
+      superBreakFactor += Number(b.superBreakFactor) || 0;
     }
   });
   // Kit-ротація виявляється ДО обчислення множників: пасиви кіта (КУ/RES PEN) входять у бойові стати
@@ -196,7 +197,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
     (teamDefShred + (Number(primaryEnemy.defenseReductionPercent) || 0)) / 100));
   const appliedBuffFields = new Set([
     "atkGrant", "atkPercent", "cdGrant", "crGrant", "dmgBoost", "resPen", "defShred",
-    "allVuln", "vuln", "critVuln", "breakVuln", "beBoost", "breakEff",
+    "allVuln", "vuln", "ultVuln", "fuaVuln", "critVuln", "breakVuln", "beBoost", "breakEff",
     "superBreakFactor", "fuaCd"
   ]);
   const hasAppliedTeamBuffValues = matchedTeammates.some((teammate) =>
@@ -210,6 +211,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
   const baseEnemyRes = enemy.res;
   const getTargetDamageFactors = (target, {
     defShredPercent = teamDefShred,
+    defIgnorePercent = defenseIgnorePercent,
     resPenPercent = teamResPen + kitResPen,
     vulnerabilityPercent = teamVuln,
     vulnerabilityByTarget = {},
@@ -220,7 +222,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
     // was parsed but silently dropped from every manual hit calculation.
     const effectiveDefShred = defShredPercent + (Number(target.defenseReductionPercent) || 0);
     const defense = calculateDefenseMultiplier(
-      charLv, target.level, effectiveDefShred, defenseIgnorePercent
+      charLv, target.level, effectiveDefShred, defIgnorePercent
     );
     const resistance = calculateResistanceMultiplier(target.resistancePercent / 100, resPenPercent);
     const toughness = includeToughness ? calculateToughnessMultiplier(target.isBroken) : 1;
@@ -250,6 +252,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
   const baseAttackForPercent = Number(mainStats.base_atk || mainStats.baseAtk || mainChar.baseAtk || mainChar.baseStats?.atk || characterBaseAttack || 0);
   const equipmentEffects = resolveCombatEquipmentEffects(mainChar, matchedTeammates, {
     ...options,
+    characterSpd: Number(mainStats.spd || 0),
     targetCount: enemy.targets,
     enemies: enemy.targetData,
     enemyTargetsAreExplicit: enemyScenario.status === "explicit-targets",
@@ -287,7 +290,7 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
   // into the expected crit multiplier instead of inflating every hit.
   const isCritModeGlobal = options.damageMode === "crit";
   const critMultiplier = isCritModeGlobal
-    ? (1 + combatCd) * (1 + teamCritVuln / 100)
+    ? calculateCritHitMultiplier(combatCd * 100, teamCritVuln)
     : calculateExpectedCritMultiplier(
         combatCr * 100,
         combatCd * 100,
@@ -454,29 +457,42 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
           Number(kitRotation.critRateFromHp.capHp) || Number.POSITIVE_INFINITY
         ) / 100 * (Number(kitRotation.critRateFromHp.crPer100) || 0)
       : 0;
+    const lc = equipmentEffects.lightConeDamage;
     kitRotation.instances.forEach((inst) => {
       const actionTeamBuffs = getTeamBuffsForAction(squad, matchedTeammates, inst.key);
       actionBuffStatuses.add(actionTeamBuffs.status);
       const b = actionTeamBuffs.buffs;
       const actionAtkPercent = baseAttackForPercent * (Number(b.atkPercent) || 0) / 100;
-      const actionAtk = baseAtk + (Number(b.atkGrant) || 0) + actionAtkPercent;
+      const actionAtk = baseAtk + (Number(b.atkGrant) || 0) + actionAtkPercent + coneAttackGrant;
       // inst.critRatePercent: CRIT Rate, гарантированный структурой атаки
       // (Цзинлю: +50% CR в Spectral Transmigration — все инстансы окна).
       // hpCritRateBonus: след A6 Мидея (+1.2% за 100 HP свыше 4000).
       const actionCr = Math.min(1, (baseCr + (Number(b.crGrant) || 0) + kitCritRate
-        + hpCritRateBonus + (Number(inst.critRatePercent) || 0)) / 100);
+        + hpCritRateBonus + (Number(inst.critRatePercent) || 0) + (Number(lc.critRate) || 0)) / 100);
       // inst.extraCritDmgPercent: усреднённый по ударам атаки КУ-бонус, который
       // гарантирован структурой самой атаки (Рёв ДХПЛ: удары 4–7 дают
       // +12/24/36/48% КУ → в среднем 120/7).
+      const instKey = String(inst.key || "");
+      const isFuaInst = Boolean(inst.isFua || /fua|follow|counter/i.test(instKey));
+      const isBasicInst = Boolean(/basic|forest|fulgurant/i.test(instKey) && !inst.isUlt && !isFuaInst);
+      const isSkillInst = Boolean(/skill|enhanced|moon|kingslayer|godslayer|breath/i.test(instKey) && !inst.isUlt && !isFuaInst && !isBasicInst);
+      const actionFuaCd = isFuaInst ? (Number(b.fuaCd) || 0) : 0;
+      const lcUltCd = inst.isUlt ? (Number(lc.ultimateCritDamage) || 0) : 0;
       const actionCd = (baseCd + (Number(b.cdGrant) || 0) + kitCd
-        + (Number(inst.extraCritDmgPercent) || 0)) / 100;
+        + actionFuaCd + (Number(inst.extraCritDmgPercent) || 0)
+        + (Number(lc.critDamage) || 0) + lcUltCd) / 100;
       // inst.extraDmgPercent: усилители, действующие только на конкретный
       // инстанс (Талант Гиацины +80%x3 урона — только для Little Ica).
+      const lcInstDmg = (Number(lc.allDamage) || 0)
+        + (isBasicInst ? (Number(lc.basicDamage) || 0) : 0)
+        + (isSkillInst ? (Number(lc.skillDamage) || 0) : 0)
+        + (inst.isUlt ? (Number(lc.ultimateDamage) || 0) : 0)
+        + (isFuaInst ? (Number(lc.followUpDamage) || 0) : 0);
       const actionDmgBonus = 1 + (baseDmgBoost + (Number(b.dmgBoost) || 0) + (kitRotation.passiveDmgBoost || 0)
-        + (Number(inst.extraDmgPercent) || 0)) / 100;
+        + (Number(inst.extraDmgPercent) || 0) + lcInstDmg) / 100;
       const isCritMode = options.damageMode === "crit";
       const actionCritMultiplier = isCritMode
-        ? (1 + actionCd) * (1 + (Number(b.critVuln) || 0) / 100)
+        ? calculateCritHitMultiplier(actionCd * 100, Number(b.critVuln) || 0)
         : calculateExpectedCritMultiplier(
             actionCr * 100,
             actionCd * 100,
@@ -499,7 +515,8 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
       const configuredTargets = isAoE && enemyMode === "pf" ? 5 : Number(inst.targets) || 1;
       const selectedTargets = enemy.targetData.slice(0, Math.min(enemy.targetData.length, Math.max(1, configuredTargets)));
       // Бонус ЭП кита: A2 Светлячка действует только в окне CC, A6 — всегда.
-      const instBeBonus = a6BeBonus + (inst.inCompleteCombustion ? kitBeBonus : 0);
+      // Командный ЭП (b.beBoost: Жуань Мей, ГГ Гармонии, Фуга) также учитывается.
+      const instBeBonus = a6BeBonus + (inst.inCompleteCombustion ? kitBeBonus : 0) + (Number(b.beBoost) || 0);
       // Множитель на цель: главный таргет — inst.mv (+ BE-часть), остальные — adjacentMv
       // (для AoE без adjacentMv значения совпадают со старым поведением).
       const primaryMv = Number(inst.mv) + (Number(inst.beScale) || 0)
@@ -510,11 +527,15 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
         const mv = index === 0 ? primaryMv : adjacentMvBase + adjacentBeScale
           * Math.min((Number(mainStats.be || 0) + instBeBonus) / 100, beCapFraction);
         const factors = getTargetDamageFactors(target, {
-          defShredPercent: Number(b.defShred) || 0,
+          defShredPercent: (Number(b.defShred) || 0) + (Number(lc.defShred) || 0),
+          defIgnorePercent: defenseIgnorePercent + (Number(lc.defIgnore) || 0)
+            + (inst.isUlt ? (Number(lc.ultimateDefIgnore) || 0) : 0),
           // inst.resPenPercent: RES PEN, действующий только на конкретный
           // инстанс (ульта Зеле проходит в Усилении: след A4 +25% Quantum RES PEN).
           resPenPercent: (Number(b.resPen) || 0) + kitResPen + (Number(inst.resPenPercent) || 0),
-          vulnerabilityPercent: (Number(b.allVuln) || 0) + (Number(b.vuln) || 0)
+          vulnerabilityPercent: (Number(b.allVuln) || 0) + (Number(b.vuln) || 0) + (Number(lc.vulnerability) || 0)
+            + (inst.isUlt ? (Number(b.ultVuln) || 0) : 0)
+            + (isFuaInst ? (Number(b.fuaVuln) || 0) : 0)
         });
         return mv * factors.damageFactor;
       });
@@ -544,10 +565,13 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
     });
     // Проверка энергетического баланса цикла: суммарный прирост энергии заполнителей
     // должен покрывать стоимость сверхспособности (без учёта энергии союзников — намеренно).
-    // ERR профиля (sp_rate) умножает плоский прирост энергии от способностей.
+    // ERR профиля (err, либо legacy sp_rate) умножает плоский прирост энергии от способностей.
     const energyCycle = kitRotation.energy;
     if (energyCycle && Number(energyCycle.ultCost) > 0) {
-      const energyRegenRate = 1 + (Number(mainStats.sp_rate) || 0) / 100;
+      const rawErr = mainStats.err !== undefined && mainStats.err !== null
+        ? Number(mainStats.err)
+        : Number(mainStats.sp_rate);
+      const energyRegenRate = 1 + (Number.isFinite(rawErr) ? rawErr : 0) / 100;
       const fillerGain = kitRotation.instances
         .filter((inst) => !inst.isUlt)
         .reduce((sum, inst) => sum + (Number(inst.energyGain) || 0) * Math.max(1, Number(inst.count) || 1), 0)
@@ -582,9 +606,9 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
     const sbProcs = Math.max(0, Math.floor(Number(options.superBreakProcs) || 0));
     if (sbConfig && sbProcs > 0) {
       // ЭП для порогов A4: полный боевой ЭП (профиль + A2 в окне CC + A6 от
-      // АТК). Кап 360% применяется только к коэффициенту ЭП
+      // АТК + командный ЭП от саппортов). Кап 360% применяется только к коэффициенту ЭП
       // усиленного навыка; конвертация Super Break использует полный ЭП.
-      const bePercent = Math.max(0, Number(mainStats.be || 0)) + kitBeBonus + a6BeBonus;
+      const bePercent = Math.max(0, Number(mainStats.be || 0)) + kitBeBonus + a6BeBonus + teamBeBoost;
       const sbTier = (sbConfig.tiers || []).slice()
         .sort((a, b) => Number(b.bePercent) - Number(a.bePercent))
         .find((tier) => bePercent >= Number(tier.bePercent));
@@ -609,7 +633,9 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
           const toughnessReduction = index === 0 ? effTPrimary : effTAdjacent;
           if (!(toughnessReduction > 0)) return;
           const sbFactors = getTargetDamageFactors(target, {
-            vulnerabilityPercent: teamVuln + teamBreakVuln,
+            defShredPercent: teamDefShred + (Number(lc.defShred) || 0),
+            defIgnorePercent: defenseIgnorePercent + (Number(lc.defIgnore) || 0),
+            vulnerabilityPercent: teamVuln + teamBreakVuln + (Number(lc.vulnerability) || 0) + (Number(lc.breakVulnerability) || 0),
             includeToughness: false
           });
           const hit = Math.round(baseBreakDamage * (toughnessReduction / 10) * beMultiplier
@@ -630,6 +656,58 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
           descRu: `Формула Super Break: база ур. ${charLv} × (истощение ${effTPrimary.toFixed(0)} + ${effTAdjacent.toFixed(0)}×смежные)/10 × (1+ЭП ${bePercent.toFixed(0)}%) × коэф. ${sbTier.factor} × Защита × Сопротивление × Уязвимость. Без крита, ATK и DMG%. Число срабатываний — явный ввод сценария.`,
           descEn: `Super Break formula: Lv${charLv} base x (toughness reduction ${effTPrimary.toFixed(0)} + ${effTAdjacent.toFixed(0)}x adjacent)/10 x (1+BE ${bePercent.toFixed(0)}%) x coefficient ${sbTier.factor} x DEF x RES x vulnerability. No crit, ATK, or DMG%. Proc count is an explicit scenario input.`,
           damage: sbDmg,
+          isDamageAction: true
+        });
+      }
+    }
+    // Командное Суперпробитие (ГГ Гармонии / Фуга): стакается независимо с
+    // собственным Суперпробитием кита (Светлячок A4) и работает для любого
+    // персонажа при наличии пробитой цели и явного ввода superBreakProcs.
+    if (hasSuperBreak && superBreakFactor > 0 && sbProcs > 0) {
+      if (primaryEnemy.isBroken !== true) {
+        if (!sbConfig) {
+          calculationWarnings.push(isRu
+            ? "Командное суперпробитие пропущено: для него нужна пробитая главная цель."
+            : "Team Super Break omitted: the primary target must be Weakness-Broken.");
+        }
+      } else {
+        const bePercent = Math.max(0, Number(mainStats.be || 0)) + kitBeBonus + a6BeBonus + teamBeBoost;
+        const baseBreakDamage = calculateBreakBaseDamage(charLv);
+        const beMultiplier = 1 + bePercent / 100;
+        const rawPrimaryT = sbConfig ? Number(sbConfig.toughnessReductionPrimary) : 20;
+        const rawAdjacentT = sbConfig ? (Number(sbConfig.toughnessReductionAdjacent) || 0) : 0;
+        const effTPrimary = rawPrimaryT * (1 + teamBreakEff / 100);
+        const effTAdjacent = rawAdjacentT * (1 + teamBreakEff / 100);
+        const sbTargets = enemy.targetData.slice(0, Math.min(enemy.targetData.length, rawAdjacentT > 0 ? Math.max(1, Number(sbConfig?.targets) || 3) : 1));
+        let perProc = 0;
+        let sbPeak = 0;
+        sbTargets.forEach((target, index) => {
+          const toughnessReduction = index === 0 ? effTPrimary : effTAdjacent;
+          if (!(toughnessReduction > 0)) return;
+          const sbFactors = getTargetDamageFactors(target, {
+            defShredPercent: teamDefShred + (Number(lc.defShred) || 0),
+            defIgnorePercent: defenseIgnorePercent + (Number(lc.defIgnore) || 0),
+            vulnerabilityPercent: teamVuln + teamBreakVuln + (Number(lc.vulnerability) || 0) + (Number(lc.breakVulnerability) || 0),
+            includeToughness: false
+          });
+          const hit = Math.round(baseBreakDamage * (toughnessReduction / 10) * beMultiplier
+            * superBreakFactor * sbFactors.damageFactor);
+          perProc += hit;
+          sbPeak = Math.max(sbPeak, hit);
+        });
+        const teamSbDmg = perProc * sbProcs;
+        rotationTotalDamage += teamSbDmg;
+        peakHitDamage = Math.max(peakHitDamage, sbPeak);
+        steps.push({
+          stepNumber: steps.length + 1,
+          charName: mainChar.name,
+          avatar: mainChar.avatar?.icon || null,
+          phase: isRu ? "КОМАНДНОЕ СУПЕРПРОБИТИЕ (ОТРЯД)" : "TEAM SUPER BREAK (SQUAD)",
+          actionNameRu: `Командное суперпробитие ×${sbProcs} (${(superBreakFactor * 100).toFixed(0)}% коэф. отряда)`,
+          actionNameEn: `Team Super Break x${sbProcs} (${(superBreakFactor * 100).toFixed(0)}% squad factor)`,
+          descRu: `Командная конвертация (ГГ Гармонии / Фуга): база ур. ${charLv} × истощение ${effTPrimary.toFixed(0)}/10 × (1+ЭП ${bePercent.toFixed(0)}%) × коэф. ${superBreakFactor.toFixed(2)} × Защита × Сопротивление × Уязвимость.`,
+          descEn: `Squad conversion (HMC / Fugue): Lv${charLv} base x toughness ${effTPrimary.toFixed(0)}/10 x (1+BE ${bePercent.toFixed(0)}%) x factor ${superBreakFactor.toFixed(2)} x DEF x RES x vulnerability.`,
+          damage: teamSbDmg,
           isDamageAction: true
         });
       }
@@ -1185,7 +1263,11 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
   if (configuredBreakProcs > 0) {
     const breakElement = String(mainChar.element?.id || mainChar.element || "");
     const breakMaxToughness = Number(primaryEnemy.maxToughness);
-    const breakBePercent = baseBe + teamBeBoost;
+    const breakA6Be = kitRotation?.atkBeBonus && combatAtk > Number(kitRotation.atkBeBonus.atkThreshold || 0)
+      ? (Number(kitRotation.atkBeBonus.bePer10) || 0)
+        * Math.floor((combatAtk - Number(kitRotation.atkBeBonus.atkThreshold)) / 10)
+      : 0;
+    const breakBePercent = baseBe + teamBeBoost + kitBeBonus + breakA6Be;
     if (!BREAK_INSTANT_ELEMENT_MULTIPLIERS[breakElement]) {
       calculationWarnings.push(isRu
         ? `Пробитие пропущено: стихия '${breakElement}' не распознана в таблице мгновенных множителей пробития.`
@@ -1195,8 +1277,11 @@ export function runFullTeamRotationSimulation(mainChar, mainStats, squad, matche
         ? "Пробитие пропущено: у цели этапа нет подтверждённой максимальной стойкости."
         : "Break omitted: the stage target has no confirmed max Toughness.");
     } else {
+      const breakLc = equipmentEffects.lightConeDamage;
       const breakFactors = getTargetDamageFactors(primaryEnemy, {
-        vulnerabilityPercent: teamVuln + teamBreakVuln,
+        defShredPercent: teamDefShred + (Number(breakLc.defShred) || 0),
+        defIgnorePercent: defenseIgnorePercent + (Number(breakLc.defIgnore) || 0),
+        vulnerabilityPercent: teamVuln + teamBreakVuln + (Number(breakLc.vulnerability) || 0) + (Number(breakLc.breakVulnerability) || 0),
         includeToughness: false
       });
       const instantBreakDamage = calculateBreakInstantDamage({

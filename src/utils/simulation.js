@@ -1,5 +1,5 @@
 import { ROTATIONS } from "../data/rotations.js";
-import { calculateDefenseMultiplier, calculateResistanceMultiplier, calculateToughnessMultiplier } from "./damageFormula.js";
+import { calculateBreakBaseDamage, calculateDefenseMultiplier, calculateResistanceMultiplier, calculateToughnessMultiplier } from "./damageFormula.js";
 import { resolveEnemyScenario } from "./enemyScenario.js";
 
 function resolveProfileSkillHit(character, archetype) {
@@ -117,40 +117,97 @@ function runCombatSimulationHeuristic(char, stats, archetype, lang = "ru", optio
   const simCd = (cd + (isMortenax ? 60 : 0)) / 100;
   const critMultiplier = 1 + simCr * simCd;
 
-  // Уніфікація двигунів: для персонажів з kit-ротацією (src/data/rotations.js) рахуємо
-  // персональні метрики з реального кіта — ті самі множники, що й у rotationSimulation.js.
+  // Уніфікація двигунів: для DPS-персонажів з kit-ротацією (src/data/rotations.js) рахуємо
+  // персональні метрики з реального кіта — ті самі множники та пасиви, що й у rotationSimulation.js.
   const kitRotation = ROTATIONS[charId] || null;
-  if (kitRotation?.status === "verified") {
-    const scalingStat = (kitRotation.hpScale ? hp : atk);
-    const totalDmgBonus = 1 + dmg_boost / 100 + (kitRotation.passiveDmgBoost || 0) / 100;
+  const isKitRotationSupported = kitRotation && (kitRotation.status === "verified" || kitRotation.status === "kit-verified");
+  const isDpsArchetype = ["CRIT_DPS", "HP_CRIT_DPS", "BREAK_DPS", "DOT_DPS"].includes(archetype);
+  const isSpecialUtilityChar = isMortenax || isWelt || isSilverWolf || isAventurine || isPela || isJiaoqiu
+    || isGallagher || isLingsha || isSunday || isYaoGuang || isRobin || isRuanMei || isSparkle
+    || isBronya || isTingyun || isFuXuan || isHuohuo || isLuocha;
+  if (isKitRotationSupported && isDpsArchetype && !isSpecialUtilityChar) {
+    const beCapFraction = kitRotation.beCapPercent != null
+      ? Math.max(0, Number(kitRotation.beCapPercent)) / 100
+      : Number.POSITIVE_INFINITY;
+    const a6BeBonus = kitRotation.atkBeBonus && atk > Number(kitRotation.atkBeBonus.atkThreshold || 0)
+      ? (Number(kitRotation.atkBeBonus.bePer10) || 0)
+        * Math.floor((atk - Number(kitRotation.atkBeBonus.atkThreshold)) / 10)
+      : 0;
+    const spdHpMult = kitRotation.spdHpBonus && spd > Number(kitRotation.spdHpBonus.spdThreshold || 0)
+      ? 1 + (Number(kitRotation.spdHpBonus.hpPercent) || 0) / 100
+      : 1;
+    const hpCritRateBonus = kitRotation.critRateFromHp
+      ? Math.min(
+          Math.max(0, hp - Number(kitRotation.critRateFromHp.hpThreshold || 0)),
+          Number(kitRotation.critRateFromHp.capHp) || Number.POSITIVE_INFINITY
+        ) / 100 * (Number(kitRotation.critRateFromHp.crPer100) || 0)
+      : 0;
+    const kitCritRate = Number(kitRotation.passiveCritRate) || 0;
+    const kitCd = Number(kitRotation.passiveCritDmg) || 0;
+    const kitResPen = Number(kitRotation.passiveResPen) || 0;
+    const kitHpPercent = Number(kitRotation.passiveHpPercent) || 0;
+    const kitHpFlat = Number(kitRotation.passiveHpFlat) || 0;
+    const kitBeBonus = Number(kitRotation.beBonusPercent) || 0;
+
     let rotationTotal = 0;
     let peak = 0;
     kitRotation.instances.forEach((inst) => {
-      const instDmg = Math.round(scalingStat * inst.mv * inst.count * inst.targets * totalDmgBonus * critMultiplier * baseDmgCoeff);
+      if (inst.healTallyFraction != null) return;
+      const instHpMult = 1 + (Number(inst.hpMultPercent) || 0) / 100;
+      const instScalingStat = kitRotation.defScale
+        ? def
+        : kitRotation.hpScale
+          ? (inst.inAfterRain
+            ? hp * spdHpMult * instHpMult * (1 + kitHpPercent / 100) + kitHpFlat
+            : hp * spdHpMult * instHpMult)
+          : atk;
+      const instCr = Math.min(1, Math.max(0, (cr + kitCritRate + hpCritRateBonus + (Number(inst.critRatePercent) || 0)) / 100));
+      const instCd = Math.max(0, (cd + kitCd + (Number(inst.extraCritDmgPercent) || 0)) / 100);
+      const instCritMult = 1 + instCr * instCd;
+      const instDmgBonus = 1 + (dmg_boost + (kitRotation.passiveDmgBoost || 0) + (Number(inst.extraDmgPercent) || 0)) / 100;
+      const instResMult = calculateResistanceMultiplier(enemyResistance, kitResPen + (Number(inst.resPenPercent) || 0)) * toughnessMultiplier;
+      const instDmgCoeff = baseDefFactor * instResMult;
+      const instBeBonus = a6BeBonus + (inst.inCompleteCombustion ? kitBeBonus : 0);
+      const primaryMv = Number(inst.mv) + (Number(inst.beScale) || 0)
+        * Math.min((be + instBeBonus) / 100, beCapFraction);
+      const adjacentBeScale = inst.beScaleAdjacent !== undefined ? Number(inst.beScaleAdjacent) : (Number(inst.beScale) || 0);
+      const adjacentMv = inst.adjacentMv !== undefined
+        ? Number(inst.adjacentMv) + adjacentBeScale * Math.min((be + instBeBonus) / 100, beCapFraction)
+        : primaryMv;
+      const targets = Math.max(1, Number(inst.targets) || 1);
+      const totalMv = primaryMv + adjacentMv * Math.max(0, targets - 1);
+      const count = Math.max(1, Number(inst.count) || 1);
+      const instDmg = Math.round(instScalingStat * totalMv * count * instDmgBonus * instCritMult * instDmgCoeff);
       rotationTotal += instDmg;
-      const perHit = Math.round(scalingStat * inst.mv * totalDmgBonus * critMultiplier * baseDmgCoeff);
+      const perHit = Math.round(instScalingStat * primaryMv * instDmgBonus * instCritMult * instDmgCoeff);
       peak = Math.max(peak, perHit);
     });
-    const personalDpa = peak;
-    const personalDpc = rotationTotal;
-    return {
-      type: "DAMAGE",
-      hasDualOutput: false,
-      metric1Label: isRu ? "ПИКОВЫЙ УДАР КИТА (DPA)" : "PEAK KIT HIT (DPA)",
-      metric1Value: `${personalDpa.toLocaleString("ru-RU")}`,
-      metric2Label: isRu ? "ПОЛНАЯ РОТАЦИЯ КИТА (СОЛО)" : "FULL KIT ROTATION (SOLO)",
-      metric2Value: `${personalDpc.toLocaleString("ru-RU")}`,
-      metric3Label: isRu ? "КРИТ. МНОЖИТЕЛЬ" : "CRIT MULTIPLIER",
-      metric3Value: `${(critMultiplier * 100).toFixed(0)}%`,
-      personalDpa,
-      personalDpc,
-      personalDpaLabel: isRu ? "Пиковый удар по киту (макс. инстанс)" : "Peak kit hit (max instance)",
-      personalDpcLabel: isRu ? "Полная ротация кита (соло, без бафов отряда)" : "Full kit rotation (solo, no team buffs)",
-      personalMetric3Label: isRu ? "Множитель крита" : "Crit Multiplier",
-      personalMetric3Value: `${critMultiplier.toFixed(2)}x (${(simCr * 100).toFixed(0)}% / ${(simCd * 100).toFixed(0)}%)`,
-      summaryRu: `Расчёт по реальному киту: полная ротация даёт ~${personalDpc.toLocaleString("ru-RU")} урона соло (пиковый удар ~${personalDpa.toLocaleString("ru-RU")}). Бафы отряда (саппорты из витрины) добавляются в блоке «Симуляция отряда». Числа в игре выше за счёт многократных циклов ротации за бой.`,
-      summaryEn: `Kit-accurate calc: full rotation deals ~${personalDpc.toLocaleString("en-US")} damage solo (peak hit ~${personalDpa.toLocaleString("en-US")}). Team buffs (showcase supports) are applied in the team simulation block. In-game numbers are higher due to multiple rotation cycles per fight.`
-    };
+    if (rotationTotal > 0) {
+      const effectiveCr = Math.min(1, Math.max(0, (cr + kitCritRate + hpCritRateBonus) / 100));
+      const effectiveCd = Math.max(0, (cd + kitCd) / 100);
+      const effectiveCritMult = 1 + effectiveCr * effectiveCd;
+      const personalDpa = peak;
+      const personalDpc = rotationTotal;
+      return {
+        type: "DAMAGE",
+        hasDualOutput: false,
+        metric1Label: isRu ? "ПИКОВЫЙ УДАР КИТА (DPA)" : "PEAK KIT HIT (DPA)",
+        metric1Value: `${personalDpa.toLocaleString("ru-RU")}`,
+        metric2Label: isRu ? "ПОЛНАЯ РОТАЦИЯ КИТА (СОЛО)" : "FULL KIT ROTATION (SOLO)",
+        metric2Value: `${personalDpc.toLocaleString("ru-RU")}`,
+        metric3Label: isRu ? "КРИТ. МНОЖИТЕЛЬ" : "CRIT MULTIPLIER",
+        metric3Value: `${(effectiveCritMult * 100).toFixed(0)}%`,
+        personalDpa,
+        personalDpc,
+        personalDpaLabel: isRu ? "Пиковый удар по киту (макс. инстанс)" : "Peak kit hit (max instance)",
+        personalDpcLabel: isRu ? "Полная ротация кита (соло, без бафов отряда)" : "Full kit rotation (solo, no team buffs)",
+        personalMetric3Label: isRu ? "Множитель крита" : "Crit Multiplier",
+        personalMetric3Value: `${effectiveCritMult.toFixed(2)}x (${(effectiveCr * 100).toFixed(0)}% / ${(effectiveCd * 100).toFixed(0)}%)`,
+        calculationPrecision: "kit-rotation-estimate",
+        summaryRu: `Расчёт по реальному киту: полная ротация даёт ~${personalDpc.toLocaleString("ru-RU")} урона соло (пиковый удар ~${personalDpa.toLocaleString("ru-RU")}). Бафы отряда добавляются в блоке «Симуляция отряда».`,
+        summaryEn: `Kit-accurate calc: full rotation deals ~${personalDpc.toLocaleString("en-US")} damage solo (peak hit ~${personalDpa.toLocaleString("en-US")}). Team buffs are applied in the team simulation block.`
+      };
+    }
   }
   if (isMortenax) {
     const zoneDefMult = calculateDefenseMultiplier(modeledCharacterLevel, modeledEnemyLevel, 30);
@@ -268,7 +325,9 @@ function runCombatSimulationHeuristic(char, stats, archetype, lang = "ru", optio
   if (isSilverWolf) {
     const totalDmgBonus = 1 + dmg_boost / 100;
     const motionValue = 3.8;
-    const personalDpa = Math.round(atk * motionValue * totalDmgBonus * critMultiplier * (1e3 / (1100 * (1 - 0.45) + 1e3)) * 0.95);
+    const swDefMult = calculateDefenseMultiplier(modeledCharacterLevel, modeledEnemyLevel, 45);
+    const swResMult = calculateResistanceMultiplier(enemyResistance, 20) * toughnessMultiplier;
+    const personalDpa = Math.round(atk * motionValue * totalDmgBonus * critMultiplier * swDefMult * swResMult);
     const personalDpc = Math.round(personalDpa * (actionsPerCycle * 0.65));
     return {
       type: "HYBRID_SUBDPS",
@@ -398,10 +457,10 @@ function runCombatSimulationHeuristic(char, stats, archetype, lang = "ru", optio
     return {
       type: "HYBRID_SUBDPS",
       hasDualOutput: true,
-      metric1Label: isRu ? "УЯЗВИМОСТЬ К УЛЬТИМЕЙТАМ" : "ULTIMATE DAMAGE VULNERABILITY",
-      metric1Value: "+35.0% К УРОНУ УЛЬТ",
-      metric2Label: isRu ? "ОБЩАЯ УЯЗВИМОСТЬ КО ВСЕМУ" : "GENERAL ALL-DAMAGE VULNERABILITY",
-      metric2Value: "+15.0% ПОЛУЧАЕМОГО УРОНА",
+      metric1Label: isRu ? "ОБЩАЯ УЯЗВИМОСТЬ (5 СТАКОВ)" : "ALL-DAMAGE VULNERABILITY (5 STACKS)",
+      metric1Value: "+35.0% ПОЛУЧАЕМОГО УРОНА",
+      metric2Label: isRu ? "УЯЗВИМОСТЬ К УЛЬТИМЕЙТАМ" : "ULTIMATE DMG VULNERABILITY",
+      metric2Value: "+15.0% К УРОНУ УЛЬТ",
       metric3Label: isRu ? "ТИК ЖАРЕНОГО НА УГЛЯХ" : "ASHEN ROAST DOT TICK",
       metric3Value: `${ashenRoastTick.toLocaleString("ru-RU")} (5 СТАКОВ)`,
       personalDpa: ashenRoastTick,
@@ -413,24 +472,26 @@ function runCombatSimulationHeuristic(char, stats, archetype, lang = "ru", optio
       teamDpsAmp: "+44%",
       teamUtilityBadges: [
         {
-          label: isRu ? "ПОЛЕ ПЕЧИ (УЛЬТИМЕЙТ)" : "PYRE REALM (ULTIMATE)",
-          value: isRu ? "+35.0% Урона ультимейтов" : "+35.0% Ultimate DMG Amplification",
-          desc: isRu ? "Главный саппорт для Ахерон: накапливает ей заряды Слэша при каждом ходе любого противника." : "Acheron BiS: feeds Slashed Dream charges whenever any enemy acts."
+          label: isRu ? "СТАКИ «ЖАРЕНОЕ НА УГЛЯХ»" : "ASHEN ROAST STACKS",
+          value: isRu ? "+35.0% Общего входящего урона" : "+35.0% All DMG Received",
+          desc: isRu ? "При 5 стаках повышает любой урон союзников на 35% и накапливает заряды ульты Ахерон." : "At 5 stacks amplifies all damage dealt by the party by 35% and feeds Acheron stacks."
         },
         {
-          label: isRu ? "СТАКИ «ЖАРЕНОЕ НА УГЛЯХ»" : "ASHEN ROAST STACKS",
-          value: isRu ? "+15.0% Общего входящего урона" : "+15.0% All DMG Received",
-          desc: isRu ? "Каждый стак повышает любой урон союзников, достигая максимума при 5 стаках." : "Each stack linearly amplifies all damage dealt by the entire party."
+          label: isRu ? "ПОЛЕ ПЕЧИ (УЛЬТИМЕЙТ)" : "PYRE REALM (ULTIMATE)",
+          value: isRu ? "+15.0% Урона ультимейтов" : "+15.0% Ultimate DMG Vulnerability",
+          desc: isRu ? "Дополнительно увеличивает получаемый врагами урон от сверхспособностей на 15%." : "Additionally increases Ultimate DMG taken by enemies by 15%."
         }
       ],
-      summaryRu: `Цзяоцю усиливает урон сверхспособностей (+35% получаемого урона ультимейтов) и даёт +15% к общему урону отряда, нанося ~${ashenRoastTick.toLocaleString("ru-RU")} урона от горения за тик.`,
-      summaryEn: `Jiaoqiu amplifies ultimate damage (+35% Ult vulnerability) and adds +15% all-damage vulnerability alongside ~${ashenRoastTick.toLocaleString("en-US")} DoT ticks.`
+      summaryRu: `Цзяоцю даёт +35% к общему получаемому урону (5 стаков) и +15% уязвимости к сверхспособностям, нанося ~${ashenRoastTick.toLocaleString("ru-RU")} урона от горения за тик.`,
+      summaryEn: `Jiaoqiu grants +35% all-damage vulnerability (5 stacks) and +15% Ultimate vulnerability alongside ~${ashenRoastTick.toLocaleString("en-US")} DoT ticks.`
     };
   }
   if (isGallagher || isLingsha) {
-    const baseBreakLv80 = 3767.55;
+    const baseBreak = calculateBreakBaseDamage(modeledCharacterLevel);
     const beMultiplier = 1 + be / 100;
-    const superBreakDPA = Math.round(baseBreakLv80 * (25 / 30) * beMultiplier * baseDefFactor * 1.5);
+    const breakResMult = calculateResistanceMultiplier(enemyResistance, 0);
+    // Super Break formula: base(Lv) x (toughnessReduction / 10) x (1 + BE) x DEF x RES (broken target, no crit/DMG%).
+    const superBreakDPA = Math.round(baseBreak * (20 / 10) * beMultiplier * baseDefFactor * breakResMult);
     const cycleDpc = Math.round(superBreakDPA * actionsPerCycle);
     const healPerTurn = Math.round(hp * 0.15 + 450);
     return {
@@ -743,21 +804,24 @@ function runCombatSimulationHeuristic(char, stats, archetype, lang = "ru", optio
   }
   switch (archetype) {
     case "BREAK_DPS": {
-      const baseBreakLv80 = 3767.55;
+      const baseBreak = calculateBreakBaseDamage(modeledCharacterLevel);
       const beMultiplier = 1 + be / 100;
-      const superBreakDPA = Math.round(baseBreakLv80 * (30 / 30) * beMultiplier * baseDefFactor * 1.5);
+      const breakResMult = calculateResistanceMultiplier(enemyResistance, 0);
+      const superBreakDPA = Math.round(baseBreak * (30 / 10) * beMultiplier * baseDefFactor * breakResMult);
       const totalDPC = Math.round(superBreakDPA * actionsPerCycle);
       return {
         type: "DAMAGE",
         hasDualOutput: false,
+        personalDpa: superBreakDPA,
+        personalDpc: totalDPC,
         metric1Label: isRu ? "УРОН СУПЕРПРОБИТИЯ (DPA)" : "SUPER BREAK HIT (DPA)",
         metric1Value: `${superBreakDPA.toLocaleString("ru-RU")}`,
         metric2Label: isRu ? "DPS ЗА ЦИКЛ (100 AV)" : "CYCLE DPS (100 AV)",
         metric2Value: `${totalDPC.toLocaleString("ru-RU")}`,
         metric3Label: isRu ? "ЧАСТОТА ХОДОВ В ЦИКЛЕ" : "ACTIONS PER CYCLE",
         metric3Value: `${actionsPerCycle.toFixed(2)}x (${actionsPerCycle0.toFixed(2)}x в Цикле 0)`,
-        summaryRu: `Симуляция против босса MoC 12 (90 ур.): суперпробитие наносит ~${superBreakDPA.toLocaleString("ru-RU")} урона за действие при ${be.toFixed(0)}% ЭП.`,
-        summaryEn: `Simulated vs MoC 12 Lv.90 Boss: Super Break deals ~${superBreakDPA.toLocaleString("en-US")} per hit at ${be.toFixed(0)}% BE.`,
+        summaryRu: `Симуляция против цели (${enemyTargetDetails}): суперпробитие наносит ~${superBreakDPA.toLocaleString("ru-RU")} урона за действие при ${be.toFixed(0)}% ЭП.`,
+        summaryEn: `Simulated vs target (${enemyTargetDetails}): Super Break deals ~${superBreakDPA.toLocaleString("en-US")} per hit at ${be.toFixed(0)}% BE.`,
       };
     }
     case "DOT_DPS": {
@@ -863,6 +927,7 @@ export function runCombatSimulation(char, stats, archetype, lang = "ru", options
   const isMortenax = String(char?.id || "") === "1507"
     || /мортенакс|mortenax/i.test(String(char?.name || ""));
   const isProfileSkillHit = result.calculationPrecision === "profile-skill-single-hit";
+  const isKitRotation = result.calculationPrecision === "kit-rotation-estimate";
   return {
     ...result,
     enemyScenarioInfo: enemyScenario.officialEncounter,
@@ -870,34 +935,34 @@ export function runCombatSimulation(char, stats, archetype, lang = "ru", options
     enemyTarget: enemyScenario.targets[0] || null,
     hasDualOutput: false,
     benchmarkTier: null,
-    personalDpc: null,
-    personalDpcLabel: null,
-    personalMetric3Label: null,
-    personalMetric3Value: null,
+    personalDpc: isKitRotation ? result.personalDpc : null,
+    personalDpcLabel: isKitRotation ? result.personalDpcLabel : null,
+    personalMetric3Label: isKitRotation ? result.personalMetric3Label : null,
+    personalMetric3Value: isKitRotation ? result.personalMetric3Value : null,
     metric1Label: isMortenax
       ? (isRu ? "Навык в Бесконечной ярости • 1 цель" : "Infinite Fury Skill • 1 target")
-      : isProfileSkillHit
-        ? (isRu ? "Оценка попадания навыка по профилю" : "Profile skill-hit estimate")
-        : (isRu ? "Оценка одного удара (черновая модель)" : "Single-hit estimate (draft model)"),
+      : isKitRotation
+        ? result.metric1Label
+        : isProfileSkillHit
+          ? (isRu ? "Оценка попадания навыка по профилю" : "Profile skill-hit estimate")
+          : (isRu ? "Оценка одного удара (черновая модель)" : "Single-hit estimate (draft model)"),
     metric1Value: result.personalDpa !== null && result.personalDpa !== undefined
       && Number.isFinite(Number(result.personalDpa))
       ? `~${Number(result.personalDpa).toLocaleString(lang === "ru" ? "ru-RU" : "en-US")}`
       : null,
-    metric2Label: null,
-    metric2Value: null,
-    summaryRu: isMortenax
+    metric2Label: isKitRotation ? result.metric2Label : null,
+    metric2Value: isKitRotation ? result.metric2Value : null,
+    summaryRu: isMortenax || isProfileSkillHit || isKitRotation
       ? result.summaryRu
-      : isProfileSkillHit
-        ? result.summaryRu
-        : "Это ориентировочная одноударная оценка старой формулы. Она не моделирует ротацию, порядок ходов, энергию и условия эффектов; ранг или DPS по ней не присваивается.",
-    summaryEn: isMortenax
+      : "Это ориентировочная одноударная оценка старой формулы. Она не моделирует ротацию, порядок ходов, энергию и условия эффектов; ранг или DPS по ней не присваивается.",
+    summaryEn: isMortenax || isProfileSkillHit || isKitRotation
       ? result.summaryEn
-      : isProfileSkillHit
-        ? result.summaryEn
-        : "This is a rough single-hit estimate from a legacy formula. It does not model rotations, turn order, energy, or conditional effect uptime; no DPS or tier is assigned.",
+      : "This is a rough single-hit estimate from a legacy formula. It does not model rotations, turn order, energy, or conditional effect uptime; no DPS or tier is assigned.",
     benchmarkStatus: "unavailable",
-    calculationPrecision: result.calculationPrecision || (ROTATIONS[String(char?.id || "")]?.status === "verified"
-      ? "configured-script-estimate"
-      : "legacy-single-hit-estimate")
+    calculationPrecision: result.calculationPrecision || (
+      ["verified", "kit-verified"].includes(ROTATIONS[String(char?.id || "")]?.status)
+        ? "kit-rotation-estimate"
+        : "legacy-single-hit-estimate"
+    )
   };
 }
