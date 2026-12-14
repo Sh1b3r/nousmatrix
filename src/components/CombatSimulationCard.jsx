@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { runCombatSimulation } from "../utils/simulation.js";
-import { CHARACTER_SQUADS, TEAM_DATA_BY_CHARACTER, TEAM_STATISTICS_SOURCES, matchSquadWithShowcase, rankSquadsByShowcase } from "../utils/teamSynergy.js";
+import { getFallbackSquads, loadCharacterSquads, matchSquadWithShowcase, rankSquadsByShowcase } from "../utils/teamSynergy.js";
 import { runFullTeamRotationSimulation } from "../utils/rotationSimulation.js";
 import { scoreAgainstCombatBenchmark, getBenchmarkReference } from "../utils/combatBenchmark.js";
 import { resolveCombatEquipmentEffects } from "../utils/combatEquipmentEffects.js";
@@ -13,10 +13,21 @@ export default function CombatSimulationCard({ character, audit, stats, showcase
   const archetype = audit.detectedRole?.targetArchetype || "CRIT_DPS";
   const charId = String(character.id || "");
 
+  const [rawSquads, setRawSquads] = useState(() => getFallbackSquads(charId));
+  React.useEffect(() => {
+    let active = true;
+    setRawSquads(getFallbackSquads(charId));
+    loadCharacterSquads(charId).then((loaded) => {
+      if (active && Array.isArray(loaded) && loaded.length > 0) {
+        setRawSquads(loaded);
+      }
+    });
+    return () => { active = false; };
+  }, [charId]);
+
   const squads = useMemo(() => {
-    const list = CHARACTER_SQUADS[charId] || CHARACTER_SQUADS[String(character?.id || "")];
-    return rankSquadsByShowcase(list || [], showcase);
-  }, [charId, character, showcase]);
+    return rankSquadsByShowcase(rawSquads || [], showcase);
+  }, [rawSquads, showcase]);
 
   const [selectedSquadIdx, setSelectedSquadIdx] = useState(0);
   React.useEffect(() => {
@@ -36,7 +47,6 @@ export default function CombatSimulationCard({ character, audit, stats, showcase
   const superBreakProcs = Math.max(0, Math.floor(Number(superBreakProcsInput) || 0));
   const usesHealingTallyInput = charId === "1409";
   const currentSquad = squads[selectedSquadIdx] || squads[0] || null;
-  const teamData = TEAM_DATA_BY_CHARACTER[charId] || null;
   const noTeamDescription = isRu
     ? "Для данного персонажа формируется базовая конфигурация отряда. Расчёт адаптирован под текущие боевые параметры."
     : "Squad baseline is being established for this character. Calculations adapt to active combat parameters.";

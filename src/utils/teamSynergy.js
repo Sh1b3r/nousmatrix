@@ -1,11 +1,54 @@
-import approvedTeams from "../data/approvedTeams.json" with { type: "json" };
-import teamStatistics from "../data/teamStatistics.json" with { type: "json" };
+import teamsMeta from "../data/teams/meta.js";
 
-const excludedTeammates = approvedTeams.excludedByCharacter || {};
 const characterNamesById = {
-  ...(teamStatistics.characterNamesById || {}),
-  ...(approvedTeams.characterNamesById || {})
+  ...(teamsMeta.characterNamesById || {})
 };
+
+let teamModuleLoaders = null;
+try {
+  // Vite statically transforms import.meta.glob at build time into a map of
+  // lazy chunk loaders (/assets/<id>-<hash>.js). In raw Node ESM tests,
+  // import.meta.glob is undefined and the catch block leaves it null.
+  teamModuleLoaders = import.meta.glob(["../data/teams/*.js", "!../data/teams/meta.js"]);
+} catch {
+  teamModuleLoaders = null;
+}
+
+let approvedTeamsPromise = null;
+const characterSquadsCache = new Map();
+
+async function getApprovedTeamsData() {
+  if (!approvedTeamsPromise) {
+    approvedTeamsPromise = import("../data/approvedTeams.json")
+      .then((mod) => mod.default || mod)
+      .catch(() => ({}));
+  }
+  return approvedTeamsPromise;
+}
+
+async function loadRawCharacterTeams(charId) {
+  const cleanId = String(charId || "").trim();
+  if (!cleanId) return [];
+  const key = `../data/teams/${cleanId}.js`;
+  if (teamModuleLoaders && typeof teamModuleLoaders[key] === "function") {
+    try {
+      const mod = await teamModuleLoaders[key]();
+      return Array.isArray(mod?.default) ? mod.default : Array.isArray(mod) ? mod : [];
+    } catch {
+      return [];
+    }
+  }
+  if (!teamModuleLoaders) {
+    try {
+      const relPath = ["..", "data", "teams", `${cleanId}.js`].join("/");
+      const mod = await import(/* @vite-ignore */ relPath);
+      return Array.isArray(mod?.default) ? mod.default : Array.isArray(mod) ? mod : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 
 function normalizeName(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -60,80 +103,88 @@ const DEFAULT_CRIT_SQUAD = [
   { id: "1304", nameRu: "Авантюрин", nameEn: "Aventurine", roleRu: "Выживание", roleEn: "Sustain" }
 ];
 
-function buildCharacterSquadsCatalog() {
-  const allCharIds = new Set([
-    ...Object.keys(approvedTeams.teamsByCharacter || {}),
-    ...Object.keys(teamStatistics.teamsByCharacter || {})
-  ]);
-
-  const result = {};
-
-  for (const charId of allCharIds) {
-    const list = [];
-    const charExcluded = excludedTeammates[charId] || [];
-
-    // 1. Approved teams (if explicitly defined)
-    const appSquads = (approvedTeams.teamsByCharacter?.[charId] || []).filter((squad) =>
-      satisfiesTeamRequirements(squad)
-      && !(squad.teammates || []).some((teammate) => charExcluded.includes(String(teammate.id || "")))
-    );
-    list.push(...appSquads);
-
-    // 2. Converted teams from team telemetry statistics
-    const statSquads = teamStatistics.teamsByCharacter?.[charId] || [];
-    for (let idx = 0; idx < statSquads.length; idx++) {
-      const sq = statSquads[idx];
-      const teammateIds = (sq.characterIds || []).filter((id) => String(id) !== String(charId));
-      if (teammateIds.length === 0) continue;
-      if (teammateIds.some((id) => charExcluded.includes(String(id)))) continue;
-
-      const teammates = teammateIds.map((tmId) => {
-        const meta = characterNamesById[String(tmId)] || {};
-        return {
-          id: String(tmId),
-          nameRu: meta.ru || `Персонаж ${tmId}`,
-          nameEn: meta.en || `Character ${tmId}`,
-          roleRu: "Поддержка",
-          roleEn: "Support"
-        };
-      });
-
-      list.push({
-        id: sq.id || `squad_${charId}_${idx + 1}`,
-        nameRu: sq.nameRu || `Состав отряда #${idx + 1}`,
-        nameEn: sq.nameEn || `Squad #${idx + 1}`,
-        teammates,
-        sourceType: sq.sourceType || "matrix-telemetry"
-      });
-    }
-
-    // 3. Fallback baseline if no squads found
-    if (list.length === 0) {
-      list.push({
-        id: `squad_${charId}_default`,
-        nameRu: "Рекомендуемый состав отряда",
-        nameEn: "Recommended Baseline Squad",
-        teammates: DEFAULT_CRIT_SQUAD,
-        sourceType: "matrix-telemetry"
-      });
-    }
-
-    // Prioritize squads with highest synergy buffers
-    list.sort((a, b) => {
-      const buffScoreA = (a.teammates || []).reduce((c, tm) => c + (SUPPORT_DEFAULT_STATS[String(tm.id || "")] ? 1 : 0), 0);
-      const buffScoreB = (b.teammates || []).reduce((c, tm) => c + (SUPPORT_DEFAULT_STATS[String(tm.id || "")] ? 1 : 0), 0);
-      return buffScoreB - buffScoreA;
-    });
-
-    result[charId] = list;
-  }
-
-  return result;
+export function getFallbackSquads(charId) {
+  return [{
+    id: `squad_${String(charId || "default")}_default`,
+    nameRu: "Рекомендуемый состав отряда",
+    nameEn: "Recommended Baseline Squad",
+    teammates: DEFAULT_CRIT_SQUAD,
+    sourceType: "matrix-telemetry"
+  }];
 }
 
-export const CHARACTER_SQUADS = buildCharacterSquadsCatalog();
-export const TEAM_DATA_BY_CHARACTER = teamStatistics.teamsByCharacter || {};
-export const TEAM_STATISTICS_SOURCES = teamStatistics.sources || [];
+/**
+ * Lazily loads and builds the prioritized squad list for a single character ID.
+ * Keeps the 1.6 MB telemetry monolith completely out of the initial bundle.
+ */
+export async function loadCharacterSquads(charId) {
+  const cleanId = String(charId || "").trim();
+  if (!cleanId) return getFallbackSquads(cleanId);
+  if (characterSquadsCache.has(cleanId)) return characterSquadsCache.get(cleanId);
+
+  const [approvedTeams, statSquads] = await Promise.all([
+    getApprovedTeamsData(),
+    loadRawCharacterTeams(cleanId)
+  ]);
+
+  const mergedNames = {
+    ...characterNamesById,
+    ...(approvedTeams.characterNamesById || {})
+  };
+  const charExcluded = approvedTeams.excludedByCharacter?.[cleanId] || [];
+  const list = [];
+
+  // 1. Approved teams (if explicitly defined)
+  const appSquads = (approvedTeams.teamsByCharacter?.[cleanId] || []).filter((squad) =>
+    satisfiesTeamRequirements(squad)
+    && !(squad.teammates || []).some((teammate) => charExcluded.includes(String(teammate.id || "")))
+  );
+  list.push(...appSquads);
+
+  // 2. Converted teams from per-character lazy telemetry chunk
+  for (let idx = 0; idx < statSquads.length; idx++) {
+    const sq = statSquads[idx];
+    const teammateIds = (sq.characterIds || []).filter((id) => String(id) !== cleanId);
+    if (teammateIds.length === 0) continue;
+    if (teammateIds.some((id) => charExcluded.includes(String(id)))) continue;
+
+    const teammates = teammateIds.map((tmId) => {
+      const meta = mergedNames[String(tmId)] || {};
+      return {
+        id: String(tmId),
+        nameRu: meta.ru || `Персонаж ${tmId}`,
+        nameEn: meta.en || `Character ${tmId}`,
+        roleRu: "Поддержка",
+        roleEn: "Support"
+      };
+    });
+
+    list.push({
+      id: sq.id || `squad_${cleanId}_${idx + 1}`,
+      nameRu: sq.nameRu || `Состав отряда #${idx + 1}`,
+      nameEn: sq.nameEn || `Squad #${idx + 1}`,
+      teammates,
+      sourceType: sq.sourceType || "matrix-telemetry"
+    });
+  }
+
+  // 3. Fallback baseline if no squads found
+  if (list.length === 0) {
+    list.push(...getFallbackSquads(cleanId));
+  }
+
+  // Prioritize squads with highest synergy buffers
+  list.sort((a, b) => {
+    const buffScoreA = (a.teammates || []).reduce((c, tm) => c + (SUPPORT_DEFAULT_STATS[String(tm.id || "")] ? 1 : 0), 0);
+    const buffScoreB = (b.teammates || []).reduce((c, tm) => c + (SUPPORT_DEFAULT_STATS[String(tm.id || "")] ? 1 : 0), 0);
+    return buffScoreB - buffScoreA;
+  });
+
+  characterSquadsCache.set(cleanId, list);
+  return list;
+}
+
+export const TEAM_STATISTICS_SOURCES = teamsMeta.sources || [];
 
 export function rankSquadsByShowcase(squads, showcaseCharacters = []) {
   const roster = Array.isArray(showcaseCharacters) ? showcaseCharacters : [];

@@ -215,18 +215,11 @@ export default defineConfig({
     }
   ],
   build: {
-    // The telemetry dataset is lazy-loaded with the simulation panel. Its
-    // compressed transfer size is about 53 kB, so use a limit that reflects
-    // the intentionally large source dataset rather than flagging it on each build.
-    chunkSizeWarningLimit: 1800,
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
         manualChunks: {
           "react-vendor": ["react", "react-dom"],
-          "team-data": [
-            "./src/data/teamStatistics.json",
-            "./src/utils/teamSynergy.js"
-          ],
           "rotations": ["./src/data/rotations.js"],
           "simulation": [
             "./src/utils/simulation.js",

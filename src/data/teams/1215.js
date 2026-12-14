@@ -1,0 +1,1 @@
+export default [{"id":"squad_1215_1","characterIds":["1015","1215","1306","1304"],"sourceType":"matrix-processed"},{"id":"squad_1215_2","characterIds":["1015","1508","1215","1304"],"sourceType":"matrix-processed"},{"id":"squad_1215_3","characterIds":["1015","1215","1306","1414"],"sourceType":"matrix-processed"}];
